@@ -1,0 +1,6 @@
+{
+  "name": "Sổ Tay Vấn Đáp",
+  "description": "Công cụ chép nội dung slide, phiên âm lời giảng và tổng hợp lưu ý trọng tâm khi thi vấn đáp.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
