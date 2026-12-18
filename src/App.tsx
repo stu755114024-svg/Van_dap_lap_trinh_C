@@ -333,124 +333,124 @@ export default function App() {
       <div className="relative z-20 flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-6 py-6 flex flex-col lg:flex-row gap-6">
         {/* Sidebar: Course & Lecture Library */}
         <aside className="w-full lg:w-72 shrink-0 no-print">
-          <div className="lg:sticky lg:top-22 space-y-3">
-            <div className="bg-[#FFFDF9] border border-[#E6DDD0] rounded-xl p-4 space-y-4">
-            <div className="flex items-center justify-between gap-2 pb-3 border-b border-[#EFE8DC]">
-              <div className="flex items-center gap-1.5">
-                <NoelHollyAccent className="w-5 h-3.5 shrink-0" />
-                <h2 className="text-sm font-semibold text-[#1C241E]">Thư viện môn học</h2>
+          <div className="lg:sticky lg:top-[5.25rem] lg:h-[calc(100dvh-6.75rem)] flex flex-col gap-3">
+            <div className="bg-[#FFFDF9] border border-[#E6DDD0] rounded-xl p-4 flex flex-col gap-3.5 min-h-0 flex-1 overflow-hidden">
+              <div className="flex items-center justify-between gap-2 pb-3 border-b border-[#EFE8DC] shrink-0">
+                <div className="flex items-center gap-1.5">
+                  <NoelHollyAccent className="w-5 h-3.5 shrink-0" />
+                  <h2 className="text-sm font-semibold text-[#1C241E]">Thư viện môn học</h2>
+                </div>
+                <span className="font-mono text-xs tabular-nums text-stone-500">
+                  {sessions.length} buổi
+                </span>
               </div>
-              <span className="font-mono text-xs tabular-nums text-stone-500">
-                {sessions.length} buổi
-              </span>
-            </div>
 
-            <div className="relative">
-              <Search className="w-3.5 h-3.5 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Tìm môn, từ khóa vấn đáp..."
-                className="w-full rounded-lg border border-[#E6DDD0] bg-[#FAF6EE] pl-8 pr-3 py-1.5 text-xs text-[#1C241E] placeholder:text-stone-400 focus:border-[#9F1239] focus:bg-white focus:outline-none"
-              />
-            </div>
+              <div className="relative shrink-0">
+                <Search className="w-3.5 h-3.5 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Tìm môn, từ khóa vấn đáp..."
+                  className="w-full rounded-lg border border-[#E6DDD0] bg-[#FAF6EE] pl-8 pr-3 py-1.5 text-xs text-[#1C241E] placeholder:text-stone-400 focus:border-[#9F1239] focus:bg-white focus:outline-none"
+                />
+              </div>
 
-            {courses.length > 1 && (
-              <div className="flex flex-wrap items-center gap-1 p-1 bg-[#F3EDE2] rounded-lg">
-                <button
-                  type="button"
-                  onClick={() => setSelectedCourse('all')}
-                  className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
-                    selectedCourse === 'all'
-                      ? 'bg-white text-[#9F1239] shadow-xs'
-                      : 'text-stone-600 hover:text-[#1C241E]'
-                  }`}
-                >
-                  Tất cả
-                </button>
-                {courses.map((c) => (
+              {courses.length > 1 && (
+                <div className="flex flex-wrap items-center gap-1 p-1 bg-[#F3EDE2] rounded-lg shrink-0">
                   <button
-                    key={c}
                     type="button"
-                    onClick={() => setSelectedCourse(c)}
-                    className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors truncate max-w-[140px] ${
-                      selectedCourse === c
+                    onClick={() => setSelectedCourse('all')}
+                    className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                      selectedCourse === 'all'
                         ? 'bg-white text-[#9F1239] shadow-xs'
                         : 'text-stone-600 hover:text-[#1C241E]'
                     }`}
                   >
-                    {c}
+                    Tất cả
                   </button>
-                ))}
-              </div>
-            )}
-
-            <div className="divide-y divide-[#EFE8DC] max-h-[440px] overflow-y-auto">
-              {filteredSessions.length === 0 ? (
-                <div className="py-6 text-center text-xs text-stone-500">
-                  Không tìm thấy buổi học phù hợp.
-                </div>
-              ) : (
-                filteredSessions.map((item) => {
-                  const isActive = mode !== 'capture' && activeSession?.id === item.id;
-                  const qCount = item.oralExamTips.predictedQuestions.length;
-                  const mastered = item.oralExamTips.predictedQuestions.filter(
-                    (q) => q.mastered
-                  ).length;
-                  return (
+                  {courses.map((c) => (
                     <button
-                      key={item.id}
+                      key={c}
                       type="button"
-                      onClick={() => {
-                        setSelectedId(item.id);
-                        setMode('detail');
-                      }}
-                      className={`w-full text-left py-3 px-2.5 rounded-lg transition-colors ${
-                        isActive ? 'bg-[#FDF2F4]' : 'hover:bg-[#F7F2E8]'
+                      onClick={() => setSelectedCourse(c)}
+                      className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors truncate max-w-[140px] ${
+                        selectedCourse === c
+                          ? 'bg-white text-[#9F1239] shadow-xs'
+                          : 'text-stone-600 hover:text-[#1C241E]'
                       }`}
                     >
-                      <div className="flex items-center justify-between gap-2 text-[11px] text-stone-500">
-                        <span className="truncate font-medium text-[#166534]">{item.courseName}</span>
-                        <span className="font-mono tabular-nums shrink-0">
-                          {mastered}/{qCount} câu
-                        </span>
-                      </div>
-                      <p
-                        className={`mt-1 text-sm font-medium leading-snug line-clamp-2 ${
-                          isActive ? 'text-[#881337]' : 'text-[#1C241E]'
+                      {c}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              <div className="divide-y divide-[#EFE8DC] flex-1 min-h-0 max-h-[340px] lg:max-h-none overflow-y-auto overscroll-contain sidebar-scroll pr-1">
+                {filteredSessions.length === 0 ? (
+                  <div className="py-6 text-center text-xs text-stone-500">
+                    Không tìm thấy buổi học phù hợp.
+                  </div>
+                ) : (
+                  filteredSessions.map((item) => {
+                    const isActive = mode !== 'capture' && activeSession?.id === item.id;
+                    const qCount = item.oralExamTips.predictedQuestions.length;
+                    const mastered = item.oralExamTips.predictedQuestions.filter(
+                      (q) => q.mastered
+                    ).length;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => {
+                          setSelectedId(item.id);
+                          setMode('detail');
+                        }}
+                        className={`w-full text-left py-3 px-2.5 rounded-lg transition-colors ${
+                          isActive ? 'bg-[#FDF2F4]' : 'hover:bg-[#F7F2E8]'
                         }`}
                       >
-                        {item.sessionTitle}
-                      </p>
-                      <div className="mt-1 text-[11px] text-stone-500 font-mono tabular-nums">
-                        {item.slideCount} slide · {new Date(item.createdAt).toLocaleDateString('vi-VN')}
-                      </div>
-                    </button>
-                  );
-                })
-              )}
+                        <div className="flex items-center justify-between gap-2 text-[11px] text-stone-500">
+                          <span className="truncate font-medium text-[#166534]">{item.courseName}</span>
+                          <span className="font-mono tabular-nums shrink-0">
+                            {mastered}/{qCount} câu
+                          </span>
+                        </div>
+                        <p
+                          className={`mt-1 text-sm font-medium leading-snug line-clamp-2 ${
+                            isActive ? 'text-[#881337]' : 'text-[#1C241E]'
+                          }`}
+                        >
+                          {item.sessionTitle}
+                        </p>
+                        <div className="mt-1 text-[11px] text-stone-500 font-mono tabular-nums">
+                          {item.slideCount} slide · {new Date(item.createdAt).toLocaleDateString('vi-VN')}
+                        </div>
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+
+              <div className="pt-3 border-t border-[#EFE8DC] flex items-center justify-between gap-2 shrink-0">
+                <span className="inline-flex items-center gap-1.5 text-[11px] text-stone-500">
+                  <NoelSantaHat className="w-4 h-4 shrink-0" />
+                  <span>Giáng sinh an lành</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowSnow((v) => !v)}
+                  className="inline-flex items-center gap-1 rounded-md border border-[#E6DDD0] bg-[#FAF6EE] px-2 py-1 text-[11px] font-medium text-stone-700 hover:border-[#9F1239]/40 hover:text-[#9F1239] transition-colors whitespace-nowrap shrink-0"
+                >
+                  <Snowflake className="w-3 h-3 text-[#166534]" />
+                  {showSnow ? 'Tắt tuyết' : 'Bật tuyết'}
+                </button>
+              </div>
             </div>
 
-            <div className="pt-3 border-t border-[#EFE8DC] flex items-center justify-between gap-2">
-              <span className="inline-flex items-center gap-1.5 text-[11px] text-stone-500">
-                <NoelSantaHat className="w-4 h-4 shrink-0" />
-                <span>Giáng sinh an lành</span>
-              </span>
-              <button
-                type="button"
-                onClick={() => setShowSnow((v) => !v)}
-                className="inline-flex items-center gap-1 rounded-md border border-[#E6DDD0] bg-[#FAF6EE] px-2 py-1 text-[11px] font-medium text-stone-700 hover:border-[#9F1239]/40 hover:text-[#9F1239] transition-colors whitespace-nowrap shrink-0"
-              >
-                <Snowflake className="w-3 h-3 text-[#166534]" />
-                {showSnow ? 'Tắt tuyết' : 'Bật tuyết'}
-              </button>
+            <div className="rounded-xl border border-[#E6DDD0] bg-[#FFFDF9] p-2 overflow-hidden shrink-0 hidden [@media(min-height:740px)]:block">
+              <NoelFestiveCorner className="w-full h-auto" />
             </div>
-          </div>
-
-          <div className="rounded-xl border border-[#E6DDD0] bg-[#FFFDF9] p-2 overflow-hidden">
-            <NoelFestiveCorner className="w-full h-auto" />
-          </div>
           </div>
         </aside>
 
