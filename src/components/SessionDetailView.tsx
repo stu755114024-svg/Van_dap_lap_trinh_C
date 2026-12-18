@@ -6,12 +6,12 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Code2,
   Copy,
   Download,
   FileText,
   GraduationCap,
   Lightbulb,
-  MessageSquare,
   MessageSquareQuote,
   Printer,
   ShieldAlert,
@@ -20,7 +20,7 @@ import {
 } from 'lucide-react';
 import type { LectureSession } from '../types/lecture';
 import { downloadMarkdownFile, sessionToMarkdown } from '../utils/exportMarkdown';
-import { AiDiscussionPanel } from './AiDiscussionPanel';
+import { CodeSnippetBlock } from './CodeSnippetBlock';
 
 interface SessionDetailViewProps {
   session: LectureSession;
@@ -29,7 +29,7 @@ interface SessionDetailViewProps {
   onDeleteSession: (sessionId: string) => void;
 }
 
-type DetailTab = 'oral' | 'slides' | 'lecture' | 'chat';
+type DetailTab = 'oral' | 'slides' | 'lecture';
 
 export const SessionDetailView: React.FC<SessionDetailViewProps> = ({
   session,
@@ -39,6 +39,7 @@ export const SessionDetailView: React.FC<SessionDetailViewProps> = ({
 }) => {
   const [activeTab, setActiveTab] = useState<DetailTab>('oral');
   const [showRawTranscript, setShowRawTranscript] = useState(false);
+  const [showAllCode, setShowAllCode] = useState(true);
   const [showVideo, setShowVideo] = useState(false);
   const [activeVideoIdx, setActiveVideoIdx] = useState(0);
   const [copied, setCopied] = useState(false);
@@ -219,18 +220,6 @@ export const SessionDetailView: React.FC<SessionDetailViewProps> = ({
               <BookOpen className="w-3.5 h-3.5 text-stone-700" />
               Lời giảng đã chép ({session.cleanedLectureNotes.length})
             </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('chat')}
-              className={`inline-flex items-center gap-2 px-3.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
-                activeTab === 'chat'
-                  ? 'bg-white text-[#9F1239] shadow-xs'
-                  : 'text-stone-600 hover:text-[#1C241E]'
-              }`}
-            >
-              <MessageSquare className="w-3.5 h-3.5 text-[#9F1239]" />
-              Trao đổi cùng AI
-            </button>
           </div>
 
           {totalQuestions > 0 && (
@@ -292,10 +281,20 @@ export const SessionDetailView: React.FC<SessionDetailViewProps> = ({
           {/* 2. Predicted Oral Questions */}
           {session.oralExamTips.predictedQuestions.length > 0 && (
             <section className="space-y-4">
-              <div className="flex items-center justify-between gap-4">
+              <div className="flex flex-wrap items-center justify-between gap-4">
                 <h2 className="text-base font-semibold text-[#1C241E]">
                   Bộ câu hỏi vấn đáp dự kiến & Dàn ý trả lời 30–60 giây
                 </h2>
+                {session.oralExamTips.predictedQuestions.some((q) => Boolean(q.codeExample)) && (
+                  <button
+                    type="button"
+                    onClick={() => setShowAllCode((v) => !v)}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#E6DDD0] bg-[#FFFDF9] px-3 py-1.5 text-xs font-medium text-stone-700 hover:bg-[#FAF6EE] transition-colors whitespace-nowrap shrink-0 no-print"
+                  >
+                    <Code2 className="w-3.5 h-3.5 text-[#166534]" />
+                    {showAllCode ? 'Thu gọn code C' : 'Hiện tất cả code C'}
+                  </button>
+                )}
               </div>
 
               <div className="space-y-4">
@@ -394,6 +393,12 @@ export const SessionDetailView: React.FC<SessionDetailViewProps> = ({
                         </div>
                       </div>
                     </div>
+
+                    {q.codeExample && showAllCode && (
+                      <div className="mt-4">
+                        <CodeSnippetBlock code={q.codeExample} />
+                      </div>
+                    )}
                   </article>
                 ))}
               </div>
@@ -474,6 +479,12 @@ export const SessionDetailView: React.FC<SessionDetailViewProps> = ({
                   ))}
                 </ul>
 
+                {slide.codeExample && (
+                  <div className="mt-4">
+                    <CodeSnippetBlock code={slide.codeExample} />
+                  </div>
+                )}
+
                 {slide.lecturerAddition && (
                   <div className="mt-4 rounded-lg border border-amber-200 bg-amber-50/50 px-4 py-3">
                     <div className="flex items-center gap-1.5 text-xs font-semibold text-amber-900 mb-1">
@@ -536,13 +547,6 @@ export const SessionDetailView: React.FC<SessionDetailViewProps> = ({
               )}
             </div>
           )}
-        </div>
-      )}
-
-      {/* TAB 4: AI DISCUSSION */}
-      {activeTab === 'chat' && (
-        <div className="no-print">
-          <AiDiscussionPanel session={session} />
         </div>
       )}
     </div>

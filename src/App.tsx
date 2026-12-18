@@ -13,8 +13,16 @@ import { SessionDetailView } from './components/SessionDetailView';
 import { SAMPLE_SESSIONS } from './data/sampleSessions';
 import type { LectureSession } from './types/lecture';
 
-const STORAGE_KEY = 'so_tay_van_dap_sessions_v8';
+const STORAGE_KEY = 'so_tay_van_dap_sessions_v16';
 const PREV_STORAGE_KEYS = [
+  'so_tay_van_dap_sessions_v15',
+  'so_tay_van_dap_sessions_v14',
+  'so_tay_van_dap_sessions_v13',
+  'so_tay_van_dap_sessions_v12',
+  'so_tay_van_dap_sessions_v11',
+  'so_tay_van_dap_sessions_v10',
+  'so_tay_van_dap_sessions_v9',
+  'so_tay_van_dap_sessions_v8',
   'so_tay_van_dap_sessions_v7',
   'so_tay_van_dap_sessions_v6',
   'so_tay_van_dap_sessions_v5',
@@ -25,11 +33,16 @@ const PREV_STORAGE_KEYS = [
 ];
 const UPDATED_SAMPLE_IDS = new Set([
   'c-programming-oral-review-part1',
+  'c-programming-kdl-bt-part1',
+  'c-programming-kdl-bt-part2',
+  'c-programming-kdl-bt-part3',
   'electrical-eng-sin-part1',
+  'electrical-eng-kncb-part1',
 ]);
 const REMOVED_SAMPLE_IDS = new Set([
   'sample-psychology-memory',
   'sample-microeconomics-elasticity',
+  'electrical-eng-bt1-kncb',
 ]);
 
 const LEGACY_Q_TO_DE: Record<string, string[]> = {
@@ -65,6 +78,12 @@ function mergeSampleUpdate(existing: LectureSession[]): LectureSession[] {
         }
       }
     });
+    if (sampleId === 'electrical-eng-kncb-part1') {
+      const legacyBt1 = existing.find((s) => s.id === 'electrical-eng-bt1-kncb');
+      legacyBt1?.oralExamTips?.predictedQuestions?.forEach((q) => {
+        if (q.mastered) masteredIds.add(q.id);
+      });
+    }
 
     hydratedById.set(sampleId, {
       ...updatedSample,

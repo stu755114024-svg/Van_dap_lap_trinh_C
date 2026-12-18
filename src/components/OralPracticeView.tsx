@@ -4,6 +4,7 @@ import {
   ArrowLeft,
   ArrowRight,
   CheckCircle2,
+  Code2,
   Eye,
   EyeOff,
   Keyboard,
@@ -15,7 +16,7 @@ import {
 } from 'lucide-react';
 import type { LectureSession, OralEvaluationResult } from '../types/lecture';
 import { evaluateOralAnswerFree, resolveOralScale } from '../utils/freeOralEvaluator';
-import { AiDiscussionPanel } from './AiDiscussionPanel';
+import { CodeSnippetBlock } from './CodeSnippetBlock';
 import { NoelGiftIcon } from './NoelDecorations';
 
 interface SpeechRecognitionResultAlternativeLike {
@@ -172,6 +173,7 @@ export const OralPracticeView: React.FC<OralPracticeViewProps> = ({
   const [currentIndex, setCurrentIndex] = useState(initialIndex);
   const [showOutline, setShowOutline] = useState(false);
   const [showKeywordsHint, setShowKeywordsHint] = useState(false);
+  const [showCode, setShowCode] = useState(false);
   const [answerText, setAnswerText] = useState('');
   const [isRecording, setIsRecording] = useState(false);
   const [isEvaluating, setIsEvaluating] = useState(false);
@@ -217,7 +219,7 @@ export const OralPracticeView: React.FC<OralPracticeViewProps> = ({
   }
 
   const currentQuestion = questions[currentIndex];
-  const oralScale = resolveOralScale(session.courseName);
+  const oralScale = resolveOralScale(session.courseName, currentQuestion?.question);
 
   const switchQuestion = (nextIdx: number) => {
     if (recognitionRef.current) {
@@ -229,6 +231,7 @@ export const OralPracticeView: React.FC<OralPracticeViewProps> = ({
     setCurrentIndex(nextIdx);
     setShowOutline(false);
     setShowKeywordsHint(false);
+    setShowCode(false);
     setAnswerText('');
     setEvaluation(null);
     setErrorMsg(null);
@@ -490,6 +493,16 @@ export const OralPracticeView: React.FC<OralPracticeViewProps> = ({
                 {showOutline ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
                 {showOutline ? 'Ẩn đáp án mẫu' : 'Xem dàn ý chuẩn'}
               </button>
+              {currentQuestion.codeExample && (
+                <button
+                  type="button"
+                  onClick={() => setShowCode((v) => !v)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#E6DDD0] bg-[#FAF6EE] px-3 py-1.5 text-xs font-medium text-stone-700 hover:bg-[#F3EDE2] whitespace-nowrap shrink-0"
+                >
+                  <Code2 className="w-3.5 h-3.5 text-[#166534]" />
+                  {showCode ? 'Ẩn code C mẫu' : 'Xem code C mẫu'}
+                </button>
+              )}
             </div>
 
             {showKeywordsHint && (
@@ -517,14 +530,13 @@ export const OralPracticeView: React.FC<OralPracticeViewProps> = ({
                 </div>
               </div>
             )}
-          </div>
 
-          <AiDiscussionPanel
-            session={session}
-            focusedQuestion={currentQuestion}
-            latestEvaluation={evaluation}
-            studentDraftAnswer={answerText}
-          />
+            {showCode && currentQuestion.codeExample && (
+              <div className="mt-4 pt-4 border-t border-[#EFE8DC]">
+                <CodeSnippetBlock code={currentQuestion.codeExample} />
+              </div>
+            )}
+          </div>
         </div>
 
         {/* Right: Student Response & Examiner Feedback */}

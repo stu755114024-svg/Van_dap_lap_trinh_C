@@ -5,8 +5,12 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import type { LectureSession, OralDifficulty, OralEvaluationResult, PredictedQuestion } from './src/types/lecture.ts';
-import { answerLectureQuestionFree, type AiChatHistoryTurn } from './src/utils/freeLectureAssistant.ts';
-import { evaluateOralAnswerFree, resolveOralScale } from './src/utils/freeOralEvaluator.ts';
+import { type AiChatHistoryTurn } from './src/utils/freeLectureAssistant.ts';
+import { evaluateOralAnswerFree } from './src/utils/freeOralEvaluator.ts';
+import {
+  answerAiChatWithBestEngine,
+  evaluateOralAnswerWithBestEngine,
+} from './src/utils/serverAiEngine.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -464,96 +468,17 @@ Hãy đóng vai trợ lý học tập đại học chuyên nghiệp tại Việt
 
       parsedAnswerForFallback = finalAnswer;
 
-      // Use free zero-API-key rubric evaluator whenever no paid/external GEMINI_API_KEY is configured
-      if (!apiKey) {
-        const freeResult = evaluateOralAnswerFree({
-          question,
-          difficulty,
-          courseName,
-          modelAnswerOutline,
-          mandatoryKeywords,
-          commonTrap,
-          studentAnswerText: finalAnswer,
-        });
-        res.json(freeResult);
-        return;
-      }
-
-      const { maxScore } = resolveOralScale(courseName);
-
-      const evalPrompt = `Môn học: ${courseName || 'Chưa rõ'}
-Thang điểm tối đa của câu này: ${maxScore} điểm
-Câu hỏi thi vấn đáp: ${question}
-Dàn ý chuẩn cần đạt: ${modelAnswerOutline.join(' | ')}
-Từ khóa bắt buộc phải nhắc tới: ${mandatoryKeywords.join(', ')}
-Bẫy cần tránh: ${commonTrap}
-
-Câu trả lời của sinh viên:
-"${finalAnswer}"
-
-Hãy chấm trên thang điểm từ 0 đến ${maxScore} và nhận xét trực tiếp như một giảng viên hỏi thi vấn đáp thân thiện nhưng chặt chẽ về chuyên môn.`;
-
-      const evaluation = await getAiClient().interactions.create({
-        model: 'gemini-4-hydrogen',
-        system_instruction:
-          `Bạn là giảng viên đại học chấm thi vấn đáp. Hãy đánh giá khách quan trên thang điểm tối đa ${maxScore} điểm dựa trên từ khóa bắt buộc, tính logic khi trình bày miệng, chỉ ra bẫy nếu sinh viên mắc phải, và đưa ra 1 câu hỏi phụ (follow-up) sát thực tế.`,
-        input: evalPrompt,
-        store: false,
-        response_format: {
-          type: 'text',
-          mime_type: 'application/json',
-          schema: {
-            type: 'object',
-            properties: {
-              verdict: {
-                type: 'string',
-                enum: ['Đạt tốt', 'Cần bổ sung ý', 'Lạc trọng tâm'],
-              },
-              score: {
-                type: 'number',
-                description: `Điểm chấm trên thang ${maxScore}.`,
-              },
-              matchedKeywords: { type: 'array', items: { type: 'string' } },
-              missingKeywords: { type: 'array', items: { type: 'string' } },
-              examinerFeedback: { type: 'string' },
-              suggestedFollowUp: { type: 'string' },
-              improvedSample: {
-                type: 'string',
-                description: 'Mẫu câu trả lời trôi chảy trong 30 giây để sinh viên tham khảo.',
-              },
-            },
-            required: [
-              'verdict',
-              'score',
-              'matchedKeywords',
-              'missingKeywords',
-              'examinerFeedback',
-              'suggestedFollowUp',
-              'improvedSample',
-            ],
-          },
-        },
+      const result = await evaluateOralAnswerWithBestEngine({
+        question,
+        difficulty,
+        courseName,
+        modelAnswerOutline,
+        mandatoryKeywords,
+        commonTrap,
+        studentAnswerText: finalAnswer,
       });
 
-      const parsedEval = JSON.parse((evaluation.output_text || '').trim()) as {
-        verdict: OralEvaluationResult['verdict'];
-        score?: number;
-        matchedKeywords: string[];
-        missingKeywords: string[];
-        examinerFeedback: string;
-        suggestedFollowUp: string;
-        improvedSample: string;
-      };
-      const step = maxScore <= 2 ? 4 : 2;
-      const rawScore = typeof parsedEval.score === 'number' ? parsedEval.score : maxScore * 0.7;
-      const clampedScore = Math.round(Math.max(0, Math.min(maxScore, rawScore)) * step) / step;
-
-      res.json({
-        transcribedAnswer: finalAnswer,
-        ...parsedEval,
-        score: clampedScore,
-        maxScore,
-      });
+      res.json(result);
     } catch (err) {
       console.error('Error in /api/evaluate-oral-answer:', err);
       if (parsedAnswerForFallback && parsedBodyForFallback.question) {
@@ -574,16 +499,9 @@ Hãy chấm trên thang điểm từ 0 đến ${maxScore} và nhận xét trực
     }
   });
 
-  // 4. AI Discussion / Q&A assistant (uses Gemini if configured, or free context retrieval over lecture notes)
+  // 4. AI Discussion / Q&A assistant (uses Gemini or Groq if configured, or smart retrieval fallback)
   app.post('/api/ai-chat', async (req: Request, res: Response) => {
-    const {
-      session,
-      userMessage = '',
-      history = [],
-      focusedQuestion,
-      latestEvaluation,
-      studentDraftAnswer,
-    } = req.body as {
+    const body = req.body as {
       session?: LectureSession;
       userMessage?: string;
       history?: AiChatHistoryTurn[];
@@ -592,81 +510,17 @@ Hãy chấm trên thang điểm từ 0 đến ${maxScore} và nhận xét trực
       studentDraftAnswer?: string;
     };
 
-    if (!session || !userMessage.trim()) {
+    if (!body.session || !body.userMessage?.trim()) {
       res.status(400).json({ error: 'Vui lòng nhập câu hỏi để trao đổi.' });
       return;
     }
 
-    const apiKey = resolveGeminiApiKey();
-    if (!apiKey) {
-      const reply = answerLectureQuestionFree({
-        session,
-        userMessage,
-        history,
-        focusedQuestion,
-        latestEvaluation,
-        studentDraftAnswer,
-      });
-      res.json({ reply });
-      return;
-    }
-
     try {
-      const compactSlides = session.slideNotes
-        .slice(0, 20)
-        .map(
-          (s) =>
-            `[${s.slideNumber}] ${s.title}: ${s.keyPoints.join(' | ')}${s.lecturerAddition ? ` (GV thêm: ${s.lecturerAddition})` : ''}`
-        )
-        .join('\n');
-
-      const focusBlock = focusedQuestion
-        ? `\n--- CÂU HỎI VẤN ĐÁP ĐANG LUYỆN ---\nCâu hỏi: ${focusedQuestion.question}\nDàn ý chuẩn: ${focusedQuestion.modelAnswerOutline.join(' | ')}\nTừ khóa bắt buộc: ${focusedQuestion.mandatoryKeywords.join(', ')}\nBẫy: ${focusedQuestion.commonTrap}${
-            studentDraftAnswer ? `\nBài làm hiện tại của sinh viên: ${studentDraftAnswer}` : ''
-          }${latestEvaluation ? `\nKết quả chấm gần nhất: ${latestEvaluation.score ?? ''}/${latestEvaluation.maxScore ?? ''} - ${latestEvaluation.examinerFeedback}` : ''}`
-        : '';
-
-      const historyText = history
-        .slice(-6)
-        .map((h) => `${h.role === 'user' ? 'Sinh viên' : 'Trợ giảng AI'}: ${h.content}`)
-        .join('\n');
-
-      const chatPrompt = `Môn học: ${session.courseName}
-Bài học: ${session.sessionTitle}
-Tóm tắt: ${session.summary}
-
---- NỘI DUNG SLIDE & LỜI GIẢNG ---
-${compactSlides}
-${focusBlock}
-${historyText ? `\n--- LỊCH SỬ TRAO ĐỔI ---\n${historyText}` : ''}
-
-Sinh viên hỏi: ${userMessage.trim()}`;
-
-      const interaction = await getAiClient().interactions.create({
-        model: 'gemini-4-hydrogen',
-        system_instruction:
-          'Bạn là trợ giảng đại học thân thiện giúp sinh viên ôn thi vấn đáp bằng tiếng Việt. Trả lời rõ ràng, ngắn gọn, bám sát slide, lời giảng và câu hỏi vấn đáp đang học.',
-        input: chatPrompt,
-        store: false,
-      });
-
-      const reply = (interaction.output_text || '').trim();
-      if (reply) {
-        res.json({ reply });
-        return;
-      }
-      throw new Error('Empty reply');
-    } catch (err) {
-      console.error('Error in /api/ai-chat (falling back to free assistant):', err);
-      const reply = answerLectureQuestionFree({
-        session,
-        userMessage,
-        history,
-        focusedQuestion,
-        latestEvaluation,
-        studentDraftAnswer,
-      });
+      const reply = await answerAiChatWithBestEngine(body);
       res.json({ reply });
+    } catch (err) {
+      console.error('Error in /api/ai-chat:', err);
+      res.status(500).json({ error: 'Không thể xử lý câu hỏi lúc này. Vui lòng thử lại.' });
     }
   });
 

@@ -37,6 +37,12 @@ export function sessionToMarkdown(session: LectureSession): string {
       q.modelAnswerOutline.forEach((step) => lines.push(`  - ${step}`));
       lines.push(`- **Từ khóa bắt buộc:** ${q.mandatoryKeywords.join(', ')}`);
       lines.push(`- **Bẫy cần tránh:** ${q.commonTrap}`);
+      if (q.codeExample) {
+        lines.push('- **Code C tham khảo:**');
+        lines.push('```c');
+        lines.push(q.codeExample);
+        lines.push('```');
+      }
       lines.push('');
     });
   }
@@ -64,6 +70,12 @@ export function sessionToMarkdown(session: LectureSession): string {
     slide.keyPoints.forEach((kp) => lines.push(`- ${kp}`));
     if (slide.formulasOrTerms.length > 0) {
       lines.push(`- **Thuật ngữ / Công thức:** ${slide.formulasOrTerms.join(' · ')}`);
+    }
+    if (slide.codeExample) {
+      lines.push('');
+      lines.push('```c');
+      lines.push(slide.codeExample);
+      lines.push('```');
     }
     if (slide.lecturerAddition) {
       lines.push(`- **Giảng viên mở rộng ngoài slide:** ${slide.lecturerAddition}`);

@@ -58,7 +58,6 @@ const STOPWORDS = new Set([
   'nao',
   'gi',
   'khong',
-  'duoc',
   'chua',
   'da',
   'dang',
@@ -70,9 +69,19 @@ const STOPWORDS = new Set([
   'lam',
   'phan',
   'cau',
-  'nay',
   'kia',
   'day',
+  'biet',
+  'noi',
+  'hieu',
+  'giai',
+  'thich',
+  'nhu',
+  'vay',
+  'luon',
+  'duoc',
+  'cai',
+  'chut',
 ]);
 
 function stripDiacritics(input: string): string {
@@ -97,268 +106,329 @@ function normalizeQuery(input: string): string {
     .replace(/∠/g, ' goc ')
     .replace(/Δ/g, ' delta ')
     .replace(/μ/g, ' micro ')
+    .replace(/cosφ/g, ' cosphi ')
+    .replace(/cos\s*phi/g, ' cosphi ')
+    .replace(/(\d),(\d)/g, '$1.$2')
+    .replace(/([=+\-*/<>()[\]{},;:])/g, ' $1 ')
     .replace(/\s+/g, ' ')
     .trim();
 }
 
 function extractTokens(input: string): string[] {
   const norm = normalizeQuery(input);
-  const matches = norm.match(/[a-z0-9._+\-/*=<>]+/g) || [];
+  const matches = norm.match(/[a-z0-9.]+/g) || [];
   const unique = new Set<string>();
   for (const m of matches) {
-    const clean = m.replace(/^[.,;:()[\]{}'"]+|[.,;:()[\]{}'"]+$/g, '');
-    if (!clean || STOPWORDS.has(clean)) continue;
-    unique.add(clean);
+    if (!m || STOPWORDS.has(m)) continue;
+    unique.add(m);
   }
   return Array.from(unique);
 }
 
-interface SearchHit {
-  score: number;
-  kind: 'slide' | 'section' | 'question' | 'emphasis' | 'trap';
-  heading: string;
-  body: string;
+function extractBigrams(tokens: string[]): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < tokens.length - 1; i++) {
+    out.push(`${tokens[i]} ${tokens[i + 1]}`);
+  }
+  return out;
 }
 
-function scoreOverlap(queryTokens: string[], fullNormQuery: string, targetText: string): number {
-  const normTarget = normalizeQuery(targetText);
-  if (!normTarget) return 0;
+interface KnowledgeUnit {
+  sourceLabel: string;
+  text: string;
+  normText: string;
+  tokens: Set<string>;
+  kind: 'slide' | 'section' | 'question' | 'emphasis' | 'trap' | 'transcript';
+  focusBoost: number;
+}
 
-  let score = 0;
-  for (const tok of queryTokens) {
-    if (tok.length <= 1) continue;
-    if (normTarget.includes(tok)) {
-      score += /^\d+$/.test(tok) ? 3.5 : 2;
+function splitSentences(raw: string): string[] {
+  return raw
+    .split(/\n+|(?<=[.;!?])\s+/)
+    .map((s) => s.trim())
+    .filter((s) => s.length >= 12);
+}
+
+function buildKnowledgeUnits(
+  session: LectureSession,
+  focusedQuestion?: PredictedQuestion
+): KnowledgeUnit[] {
+  const units: KnowledgeUnit[] = [];
+  const pushUnit = (
+    sourceLabel: string,
+    text: string,
+    kind: KnowledgeUnit['kind'],
+    focusBoost = 0
+  ) => {
+    const clean = text.trim();
+    if (clean.length < 8) return;
+    const normText = normalizeQuery(clean);
+    units.push({
+      sourceLabel,
+      text: clean,
+      normText,
+      tokens: new Set(extractTokens(clean)),
+      kind,
+      focusBoost,
+    });
+  };
+
+  for (const q of session.oralExamTips.predictedQuestions) {
+    const isFocused = focusedQuestion?.id === q.id;
+    const boost = isFocused ? 3 : 0;
+    for (const step of q.modelAnswerOutline) {
+      pushUnit(q.question, step, 'question', boost);
+    }
+    if (q.commonTrap) {
+      pushUnit(`Lưu ý bẫy (${q.question})`, q.commonTrap, 'trap', boost);
     }
   }
 
-  // Boost explicit references like "bai 7", "de 15", "slide 03", "lenh 2"
-  const refMatches = fullNormQuery.match(/(?:bai|de|slide|lenh|cau|chu de)\s*\d+/g) || [];
-  for (const ref of refMatches) {
-    const compactRef = ref.replace(/\s+/g, ' ');
-    const num = compactRef.match(/\d+/)?.[0];
-    if (normTarget.includes(compactRef) || (num && normTarget.includes(`0${num}`))) {
-      score += 12;
+  for (const slide of session.slideNotes) {
+    const label = `${slide.slideNumber} — ${slide.title}`;
+    for (const pt of slide.keyPoints) {
+      pushUnit(label, pt, 'slide');
+    }
+    if (slide.lecturerAddition) {
+      pushUnit(`${label} (GV dặn thêm)`, slide.lecturerAddition, 'emphasis');
+    }
+    if (slide.formulasOrTerms.length > 0) {
+      pushUnit(`${label} (Công thức)`, slide.formulasOrTerms.join(' · '), 'slide');
     }
   }
 
-  return score;
+  for (const sec of session.cleanedLectureNotes) {
+    for (const sent of splitSentences(sec.content)) {
+      pushUnit(sec.sectionTitle, sent, 'section');
+    }
+    if (sec.emphasisNote) {
+      pushUnit(`${sec.sectionTitle} (Nhấn mạnh)`, sec.emphasisNote, 'emphasis');
+    }
+  }
+
+  for (const ep of session.oralExamTips.emphasizedPoints) {
+    pushUnit(
+      `Trọng tâm: ${ep.topic}`,
+      `${ep.whatLecturerSaid} (${ep.whyItMatters})`,
+      'emphasis'
+    );
+  }
+
+  for (const trap of session.oralExamTips.trapWarnings) {
+    pushUnit(`Lỗi hay mất điểm`, `${trap.mistake} → Cách tránh: ${trap.howToAvoid}`, 'trap');
+  }
+
+  if (session.rawTranscript) {
+    for (const sent of splitSentences(session.rawTranscript)) {
+      pushUnit('Lời giảng chi tiết', sent, 'transcript');
+    }
+  }
+
+  return units;
+}
+
+function jaccardOverlap(a: Set<string>, b: Set<string>): number {
+  if (a.size === 0 || b.size === 0) return 0;
+  let inter = 0;
+  for (const t of a) {
+    if (b.has(t)) inter++;
+  }
+  return inter / Math.min(a.size, b.size);
 }
 
 export function answerLectureQuestionFree(ctx: LectureChatContext): string {
-  const { session, userMessage, history = [], focusedQuestion, latestEvaluation, studentDraftAnswer } = ctx;
+  const { session, userMessage, history = [], focusedQuestion, latestEvaluation, studentDraftAnswer } =
+    ctx;
   const rawQuery = userMessage.trim();
   if (!rawQuery) {
     return 'Bạn hãy nhập thắc mắc về bài giảng, công thức, code hoặc câu hỏi vấn đáp hiện tại để mình giải đáp ngay nhé.';
   }
 
   const normQuery = normalizeQuery(rawQuery);
+  const rawTokens = extractTokens(rawQuery);
   const previousUserTurns = history
     .filter((h) => h.role === 'user')
     .slice(-2)
     .map((h) => h.content)
     .join(' ');
-  const isShortFollowUp = extractTokens(rawQuery).length <= 3 && previousUserTurns.length > 0;
+  const isShortFollowUp = rawTokens.length <= 2 && previousUserTurns.length > 0;
   const effectiveQuery = isShortFollowUp ? `${previousUserTurns} ${rawQuery}` : rawQuery;
   const effectiveNorm = normalizeQuery(effectiveQuery);
   const tokens = extractTokens(effectiveQuery);
+  const bigrams = extractBigrams(tokens);
 
-  // 1. Check intent signals
-  const asksSummary =
-    /tom tat|tong ket|trong tam|on nhanh|cot loi|khai quat/.test(normQuery);
-  const asksTrapOrTips =
-    /bay|luu y|hoi xoáy|hoi xoay|tru diem|meo|bi quyet|trinh bay|mac loi|nham/.test(normQuery);
-  const asksFormulas =
-    /cong thuc|ki hieu|ky hieu|cu phap|code|ham|tinh|vi sao|tai sao|giai thich|huong dan|cach giai|buoc/.test(
+  // 1. Feedback / self-review questions about the student's own answer
+  const asksAboutOwnAttempt =
+    Boolean(focusedQuestion) &&
+    /bai lam|cua toi|cua minh|cua em|thieu gi|sai o dau|tai sao thieu|vi sao thieu|sua giup|cham lai|nhan xet/.test(
       normQuery
     );
-  const asksCurrentQuestion =
-    Boolean(focusedQuestion) &&
-    (/cau nay|cau hien tai|tra loi|dan y|tu khoa|bai nay|bai lam|thieu y|chua dat|sua giup|cai thien|30 giay|vi du/.test(
-      normQuery
-    ) ||
-      tokens.length <= 4);
 
-  // 2. If inside OralPracticeView and user asks directly about the current question or their attempt
-  if (focusedQuestion && asksCurrentQuestion) {
-    const parts: string[] = [];
-    parts.push(`Với câu hỏi đang luyện ("${focusedQuestion.question}"), bạn bám theo các ý cốt lõi sau:`);
-
+  if (focusedQuestion && asksAboutOwnAttempt) {
+    const lines: string[] = [];
     if (latestEvaluation) {
-      const scoreText =
+      const scoreLabel =
         latestEvaluation.score !== undefined && latestEvaluation.maxScore !== undefined
           ? `${latestEvaluation.score}/${latestEvaluation.maxScore} điểm`
           : '';
-      parts.push(
-        `• Nhận xét từ bài trả lời gần nhất của bạn${scoreText ? ` (${scoreText})` : ''}: ${latestEvaluation.examinerFeedback}`
+      lines.push(
+        `Về phần trả lời vừa rồi của bạn${scoreLabel ? ` (${scoreLabel} — ${latestEvaluation.verdict})` : ''}:`
       );
+      if (latestEvaluation.matchedKeywords.length > 0) {
+        lines.push(`• Ý bạn đã làm đúng: ${latestEvaluation.matchedKeywords.join(', ')}.`);
+      }
       if (latestEvaluation.missingKeywords.length > 0) {
-        parts.push(
-          `• Từ khóa bạn đang thiếu cần bổ sung ngay: ${latestEvaluation.missingKeywords.join(', ')}.`
+        lines.push(
+          `• Ý còn thiếu để đạt điểm tối đa: ${latestEvaluation.missingKeywords.join(', ')}.`
         );
+      } else {
+        lines.push('• Bạn đã chạm đủ toàn bộ các từ khóa cốt lõi của câu hỏi này.');
       }
+      lines.push(
+        `• Bạn có thể nói trọn vẹn theo dàn ý mẫu: "${focusedQuestion.modelAnswerOutline.join(' ')}"`
+      );
     } else if (studentDraftAnswer?.trim()) {
-      parts.push(
-        `• Về phần bạn đang gõ ("${studentDraftAnswer.trim().slice(0, 140)}${studentDraftAnswer.trim().length > 140 ? '…' : ''}"), hãy đối chiếu xem đã đủ các từ khóa bắt buộc chưa: ${focusedQuestion.mandatoryKeywords.join(', ')}.`
+      lines.push(
+        `Đối chiếu nháp của bạn ("${studentDraftAnswer.trim()}") với đáp án chuẩn, hãy kiểm tra xem đã nêu đủ các ý sau chưa:`
       );
-    }
-
-    if (asksTrapOrTips) {
-      parts.push(`• Bẫy cần tránh ở câu này: ${focusedQuestion.commonTrap}`);
-      if (session.oralExamTips.deliveryTips.length > 0) {
-        parts.push(`• Mẹo trình bày trước hội đồng: ${session.oralExamTips.deliveryTips[0]}`);
-      }
+      lines.push(`- Từ khóa ghi điểm: ${focusedQuestion.mandatoryKeywords.join(', ')}`);
+      lines.push(`- Tránh bẫy: ${focusedQuestion.commonTrap}`);
     } else {
-      parts.push(
-        `• Dàn ý chuẩn từng bước:\n  - ${focusedQuestion.modelAnswerOutline.join('\n  - ')}`
+      lines.push(
+        `Bạn chưa gõ hoặc bấm chấm câu trả lời cho câu này. Hãy nhập thử ý hiểu của bạn rồi bấm chấm, hoặc hỏi cụ thể phần bạn còn vướng trong câu "${focusedQuestion.question}".`
       );
-      parts.push(`• Từ khóa ghi điểm: ${focusedQuestion.mandatoryKeywords.join(' · ')}`);
-      parts.push(`• Bẫy hay mất điểm: ${focusedQuestion.commonTrap}`);
     }
-
-    if (normQuery.includes('30 giay') || normQuery.includes('dien dat') || normQuery.includes('noi mau')) {
-      const sample = focusedQuestion.modelAnswerOutline
-        .map((s) => s.trim().replace(/\.$/, ''))
-        .join('; tiếp theo ');
-      parts.push(`• Gợi ý cách nói trôi chảy trong 30 giây: "Thưa thầy/cô, ${sample}."`);
-    }
-
-    return parts.join('\n\n');
+    return lines.join('\n\n');
   }
 
-  // 3. Summary intent at session level
-  if (asksSummary && !/bai \d+|de \d+|slide \d+/.test(normQuery)) {
+  // 2. Explicit request for the outline / 30-second sample of the active question
+  const asksOutlineOrSample =
+    Boolean(focusedQuestion) &&
+    /dan y|30 giay|noi mau|cach noi|goi y tra loi|cau nay tra loi sao|tu khoa/.test(normQuery);
+
+  if (focusedQuestion && asksOutlineOrSample) {
+    const sample = focusedQuestion.modelAnswerOutline
+      .map((s) => s.trim().replace(/\.$/, ''))
+      .join('; tiếp theo ');
+    return [
+      `Dàn ý trả lời gãy gọn cho câu "${focusedQuestion.question}":`,
+      `• Các bước cần nêu:\n  - ${focusedQuestion.modelAnswerOutline.join('\n  - ')}`,
+      `• Từ khóa ghi điểm: ${focusedQuestion.mandatoryKeywords.join(' · ')}`,
+      `• Bẫy cần tránh: ${focusedQuestion.commonTrap}`,
+      `• Cách nói mẫu trong 30 giây: "Thưa thầy/cô, ${sample}."`,
+    ].join('\n\n');
+  }
+
+  // 3. Summary intent
+  if (/tom tat|tong ket|trong tam|on nhanh|khai quat/.test(normQuery) && !/bai \d+|de \d+/.test(normQuery)) {
     const topEmphasis = session.oralExamTips.emphasizedPoints
       .slice(0, 3)
       .map((e) => `- ${e.topic}: ${e.whatLecturerSaid}`)
       .join('\n');
-    const topTraps = session.oralExamTips.trapWarnings
-      .slice(0, 3)
-      .map((t) => `- ${t.mistake} → ${t.howToAvoid}`)
-      .join('\n');
-
     return [
-      `Tóm tắt trọng tâm buổi "${session.sessionTitle}" (${session.courseName}):\n${session.summary}`,
-      topEmphasis ? `Điểm giảng viên nhấn mạnh nhất:\n${topEmphasis}` : '',
-      topTraps ? `Các bẫy hay bị trừ điểm:\n${topTraps}` : '',
+      `Tóm tắt trọng tâm "${session.sessionTitle}":\n${session.summary}`,
+      topEmphasis ? `Điểm giảng viên nhấn mạnh:\n${topEmphasis}` : '',
     ]
       .filter(Boolean)
       .join('\n\n');
   }
 
-  // 4. General trap / exam tips intent
-  if (asksTrapOrTips && !/bai \d+|de \d+|slide \d+/.test(normQuery) && tokens.length <= 5) {
-    const traps = session.oralExamTips.trapWarnings
-      .slice(0, 4)
-      .map((t, i) => `${i + 1}. ${t.mistake}\n   → Cách tránh: ${t.howToAvoid}`)
-      .join('\n');
-    const tips = session.oralExamTips.deliveryTips
-      .slice(0, 4)
-      .map((tip) => `- ${tip}`)
-      .join('\n');
+  // 4. Sentence-level semantic retrieval answering WHY / HOW / COMPARE / FORMULA
+  const asksWhy = /tai sao|vi sao|do dau|nguyen ly|ban chat|giai thich|y nghia/.test(normQuery);
+  const asksCompare = /khac nhau|khac gi|phan biet|so sanh|hon nhau|nguoc/.test(normQuery);
+  const asksFormula = /cong thuc|tinh|bao nhieu|bang may|cu phap|viet/.test(normQuery);
+  const asksTrap = /bay|sai|nham|tru diem|meo|luu y/.test(normQuery);
 
+  const explicitRefs = effectiveNorm.match(/(?:bai|de|slide|lenh|chu de)\s*\d+/g) || [];
+  const units = buildKnowledgeUnits(session, focusedQuestion);
+
+  const scored = units
+    .map((u) => {
+      let score = 0;
+
+      // Exact unigram matches
+      for (const tok of tokens) {
+        if (tok.length <= 1) continue;
+        if (u.tokens.has(tok)) {
+          score += /^\d+(\.\d+)?$/.test(tok) ? 4 : 2.6;
+        } else if (tok.length >= 4 && u.normText.includes(tok)) {
+          score += 1.8;
+        }
+      }
+
+      // Bigram boosts (catches exact concepts like "cam khang", "cong huong", "lien hop", "con tro")
+      for (const bg of bigrams) {
+        if (u.normText.includes(bg)) {
+          score += 5;
+        }
+      }
+
+      // Explicit references like "bai 1", "de 39", "lenh 3"
+      for (const ref of explicitRefs) {
+        const compact = ref.replace(/\s+/g, ' ');
+        const num = compact.match(/\d+/)?.[0];
+        const normLabel = normalizeQuery(u.sourceLabel);
+        if (normLabel.includes(compact) || u.normText.includes(compact)) {
+          score += 12;
+        } else if (num && (normLabel.includes(`0${num}`) || normLabel.includes(` ${num}`))) {
+          score += 4;
+        }
+      }
+
+      // Question intent alignment
+      if (score > 0) {
+        if (
+          asksWhy &&
+          /(?:vi |do |nen |boi |ban chat|giai thich|suy ra|=>|nguoc dau|nguoc chieu|triet tieu|ti le)/.test(
+            u.normText
+          )
+        ) {
+          score += 4.5;
+        }
+        if (
+          asksCompare &&
+          /(?:vs|khac|trong khi|con |nguoc lai|rieng|chung)/.test(u.normText)
+        ) {
+          score += 4.5;
+        }
+        if (asksFormula && (u.normText.includes('=') || u.sourceLabel.includes('Công thức'))) {
+          score += 3.5;
+        }
+        if (asksTrap && (u.kind === 'trap' || u.kind === 'emphasis')) {
+          score += 4;
+        }
+        if (explicitRefs.length === 0) {
+          score += u.focusBoost;
+        }
+      }
+
+      return { unit: u, score };
+    })
+    .filter((item) => item.score >= 4)
+    .sort((a, b) => b.score - a.score);
+
+  // Deduplicate near-identical facts
+  const selected: Array<{ unit: KnowledgeUnit; score: number }> = [];
+  for (const cand of scored) {
+    const duplicate = selected.some(
+      (picked) => jaccardOverlap(picked.unit.tokens, cand.unit.tokens) >= 0.68
+    );
+    if (!duplicate) {
+      selected.push(cand);
+    }
+    if (selected.length >= 4) break;
+  }
+
+  if (selected.length === 0) {
     return [
-      traps ? `Những lỗi dễ mất điểm khi vấn đáp môn ${session.courseName}:\n${traps}` : '',
-      tips ? `Mẹo trình bày ăn điểm:\n${tips}` : '',
-    ]
-      .filter(Boolean)
-      .join('\n\n');
-  }
-
-  // 5. Retrieve top matching artifacts across the entire lecture session
-  const candidates: SearchHit[] = [];
-
-  for (const slide of session.slideNotes) {
-    const text = `${slide.slideNumber} ${slide.title} ${slide.keyPoints.join(' ')} ${slide.formulasOrTerms.join(' ')} ${slide.lecturerAddition}`;
-    const score = scoreOverlap(tokens, effectiveNorm, text) + (asksFormulas && slide.formulasOrTerms.length > 0 ? 1 : 0);
-    if (score > 0) {
-      const formulasLine =
-        slide.formulasOrTerms.length > 0
-          ? `\n  Công thức / thuật ngữ: ${slide.formulasOrTerms.join(' · ')}`
-          : '';
-      const addLine = slide.lecturerAddition
-        ? `\n  Lưu ý giảng viên: ${slide.lecturerAddition}`
-        : '';
-      candidates.push({
-        score,
-        kind: 'slide',
-        heading: `[${slide.slideNumber}] ${slide.title}`,
-        body: `- ${slide.keyPoints.join('\n- ')}${formulasLine}${addLine}`,
-      });
-    }
-  }
-
-  for (const q of session.oralExamTips.predictedQuestions) {
-    const text = `${q.question} ${q.modelAnswerOutline.join(' ')} ${q.mandatoryKeywords.join(' ')} ${q.commonTrap}`;
-    const score = scoreOverlap(tokens, effectiveNorm, text) + (focusedQuestion?.id === q.id ? 6 : 0);
-    if (score > 0) {
-      candidates.push({
-        score,
-        kind: 'question',
-        heading: `Câu hỏi vấn đáp liên quan: ${q.question}`,
-        body: `- Dàn ý chuẩn: ${q.modelAnswerOutline.join(' → ')}\n- Từ khóa bắt buộc: ${q.mandatoryKeywords.join(', ')}\n- Bẫy cần tránh: ${q.commonTrap}`,
-      });
-    }
-  }
-
-  for (const sec of session.cleanedLectureNotes) {
-    const text = `${sec.sectionTitle} ${sec.content} ${sec.emphasisNote || ''}`;
-    const score = scoreOverlap(tokens, effectiveNorm, text);
-    if (score > 0) {
-      candidates.push({
-        score,
-        kind: 'section',
-        heading: `Lời giảng — ${sec.sectionTitle}`,
-        body: `${sec.content}${sec.emphasisNote ? `\n  Nhấn mạnh: ${sec.emphasisNote}` : ''}`,
-      });
-    }
-  }
-
-  for (const ep of session.oralExamTips.emphasizedPoints) {
-    const text = `${ep.topic} ${ep.whatLecturerSaid} ${ep.whyItMatters}`;
-    const score = scoreOverlap(tokens, effectiveNorm, text);
-    if (score > 0) {
-      candidates.push({
-        score,
-        kind: 'emphasis',
-        heading: `Điểm nhấn mạnh — ${ep.topic}`,
-        body: `${ep.whatLecturerSaid} (${ep.whyItMatters})`,
-      });
-    }
-  }
-
-  for (const trap of session.oralExamTips.trapWarnings) {
-    const text = `${trap.mistake} ${trap.howToAvoid}`;
-    const score = scoreOverlap(tokens, effectiveNorm, text);
-    if (score > 0) {
-      candidates.push({
-        score,
-        kind: 'trap',
-        heading: `Bẫy thường gặp — ${trap.mistake}`,
-        body: `Cách khắc phục: ${trap.howToAvoid}`,
-      });
-    }
-  }
-
-  candidates.sort((a, b) => b.score - a.score);
-  const topHits = candidates.slice(0, 3);
-
-  if (topHits.length === 0) {
-    const sampleTopics = session.slideNotes
-      .slice(0, 4)
-      .map((s) => `${s.slideNumber}: ${s.title}`)
-      .join('; ');
-    return [
-      `Mình chưa tìm thấy từ khóa trùng khớp trực tiếp trong bài "${session.sessionTitle}".`,
-      focusedQuestion
-        ? `Nếu bạn đang hỏi về câu hiện tại ("${focusedQuestion.question}"), bạn có thể hỏi: "Giải thích dàn ý câu này", "Chỉ bẫy thường gặp" hoặc "Gợi ý cách nói trong 30 giây".`
-        : `Bạn có thể hỏi cụ thể theo tên bài/đề/slide (ví dụ: ${sampleTopics || session.summary}) hoặc hỏi về công thức, từ khóa bắt buộc và lỗi hay mất điểm.`,
+      `Hiện trợ lý đang chạy ở chế độ tra cứu ngoại tuyến trên tài liệu "${session.sessionTitle}" và chưa thấy câu giải thích khớp trực tiếp với thắc mắc "${rawQuery}".`,
+      'Bạn có thể đặt câu hỏi gắn với tên bài/đề hoặc khái niệm cụ thể trong bài (ví dụ: "Bài 1 cộng hưởng điện áp", "so sánh struct và union", "tại sao dùng nhân liên hợp"). Để AI tự suy luận và giải đáp linh hoạt mọi câu hỏi mở bên ngoài slide, bạn chỉ cần thêm khóa API miễn phí (GROQ_API_KEY hoặc GEMINI_API_KEY) vào biến môi trường trên Vercel.',
     ].join('\n\n');
   }
 
-  const formattedHits = topHits
-    .map((hit) => `▸ ${hit.heading}\n${hit.body}`)
-    .join('\n\n');
+  const lines = selected.map(
+    ({ unit }) => `• [${unit.sourceLabel}]\n  ${unit.text}`
+  );
 
-  return `Dựa trên tài liệu "${session.sessionTitle}", đây là phần giải đáp liên quan nhất tới câu hỏi của bạn:\n\n${formattedHits}`;
+  return `Dưới đây là phần giải thích sát nhất với câu hỏi của bạn trong tài liệu "${session.sessionTitle}":\n\n${lines.join('\n\n')}`;
 }

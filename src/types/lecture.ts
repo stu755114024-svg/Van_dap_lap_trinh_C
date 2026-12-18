@@ -6,6 +6,7 @@ export interface SlideNote {
   keyPoints: string[];
   formulasOrTerms: string[];
   lecturerAddition: string;
+  codeExample?: string;
 }
 
 export interface LectureSection {
@@ -27,6 +28,7 @@ export interface PredictedQuestion {
   modelAnswerOutline: string[];
   mandatoryKeywords: string[];
   commonTrap: string;
+  codeExample?: string;
   mastered?: boolean;
 }
 

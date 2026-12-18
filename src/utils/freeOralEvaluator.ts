@@ -53,7 +53,6 @@ const VIETNAMESE_STOPWORDS = new Set([
   'sau',
   'theo',
   've',
-  'bang',
   'hoac',
   'hay',
   'nen',
@@ -61,9 +60,7 @@ const VIETNAMESE_STOPWORDS = new Set([
   'can',
   'tai',
   'vi',
-  'do',
   'boi',
-  'va',
   'roi',
   'moi',
   'cung',
@@ -76,10 +73,17 @@ const VIETNAMESE_STOPWORDS = new Set([
   'chua',
   'da',
   'dang',
-  'se',
+  'dat',
+  'gia',
+  'tri',
+  'muc',
+  'do',
+  'bang',
+  'thanh',
+  'phan',
 ]);
 
-// Spoken / keyboard synonyms mapped to canonical normalized terms
+// Spoken / keyboard / math phrasing synonyms mapped to canonical normalized terms
 const SPOKEN_REPLACEMENTS: Array<[RegExp, string]> = [
   [/√\s*\(?\s*2\s*\)?/g, ' can 2 '],
   [/√\s*\(?\s*3\s*\)?/g, ' can 3 '],
@@ -93,7 +97,11 @@ const SPOKEN_REPLACEMENTS: Array<[RegExp, string]> = [
   [/ψ/g, ' psi '],
   [/ω/g, ' omega '],
   [/Ω/g, ' om '],
-  [/\bohm\b/g, ' om '],
+  [/\bohms?\b/g, ' om '],
+  [/\bampe(?:re)?s?\b/g, ' a '],
+  [/\bvons?\b|\bvolts?\b/g, ' v '],
+  [/\bwatts?\b|\boat\b/g, ' w '],
+  [/\bhertz\b/g, ' hz '],
   [/π/g, ' pi '],
   [/∠/g, ' goc '],
   [/°/g, ' do '],
@@ -117,6 +125,19 @@ const SPOKEN_REPLACEMENTS: Array<[RegExp, string]> = [
   [/\\0/g, ' nullchar '],
   [/ket thuc chuoi/g, ' nullchar ket thuc chuoi '],
   [/(\d),(\d)/g, '$1.$2'],
+  // Vietnamese equivalence & extrema phrasing
+  [/\b(?:dat\s+)?(?:gia\s+tri\s+)?(?:cuc\s+dai|lon\s+nhat|toi\s+da|max)\b/g, ' cuc dai '],
+  [/\b(?:dat\s+)?(?:gia\s+tri\s+)?(?:cuc\s+tieu|nho\s+nhat|toi\s+thieu|be\s+nhat|min)\b/g, ' cuc tieu '],
+  [/\b([a-z])_(max|cucdai)\b/g, ' $1 cuc dai '],
+  [/\b([a-z])_(min|cuctieu)\b/g, ' $1 cuc tieu '],
+  [/\b([a-z])_res\b/g, ' $1 '],
+  [/\bbang\s+khong\b/g, ' = 0 '],
+  [/\bbang\s+mot\b/g, ' = 1 '],
+  [/\bbang\b/g, ' = '],
+  // Separate operators/brackets so glued formulas like `I=U/R=20A` tokenize cleanly
+  [/([=+\-*/<>()[\]{},;:])/g, ' $1 '],
+  // Separate number + unit (e.g. `20a` -> `20 a`, `61.3hz` -> `61.3 hz`, `6om` -> `6 om`)
+  [/(\d+(?:\.\d+)?)\s*(a|v|w|va|var|hz|khz|mhz|om|uf|mh|h|f|s|ms|byte|bytes)\b/g, '$1 $2'],
 ];
 
 function stripDiacritics(input: string): string {
@@ -132,18 +153,25 @@ function normalizeForMatch(input: string): string {
   for (const [pattern, replacement] of SPOKEN_REPLACEMENTS) {
     s = s.replace(pattern, replacement);
   }
+  // Collapse `i _ res` / `z _ td` style underscores into readable tokens
+  s = s.replace(/_/g, ' ');
   s = s.replace(/\s+/g, ' ').trim();
   return s;
 }
 
-function tokenizeMeaningful(input: string): string[] {
+function isPureOperator(tok: string): boolean {
+  return /^[=+\-*/<>()[\]{},;:!&|^~]+$/.test(tok);
+}
+
+function tokenizeMeaningful(input: string, keepOperators = false): string[] {
   const norm = normalizeForMatch(input);
-  const rawTokens = norm.match(/[a-z0-9._*^+\-/<>=!&|]+/g) || [];
+  const rawTokens = norm.match(/[a-z0-9.]+|[=+\-*/<>!&|]+/g) || [];
   const seen = new Set<string>();
   const out: string[] = [];
   for (const tok of rawTokens) {
     const clean = tok.replace(/^[.,;:()[\]{}'"]+|[.,;:()[\]{}'"]+$/g, '');
     if (!clean) continue;
+    if (!keepOperators && isPureOperator(clean)) continue;
     if (VIETNAMESE_STOPWORDS.has(clean)) continue;
     if (!seen.has(clean)) {
       seen.add(clean);
@@ -153,11 +181,36 @@ function tokenizeMeaningful(input: string): string[] {
   return out;
 }
 
+function extractNumbers(normalizedText: string): number[] {
+  const matches = normalizedText.match(/\b\d+(?:\.\d+)?\b/g) || [];
+  return matches.map((m) => Number(m)).filter((n) => Number.isFinite(n));
+}
+
+function isNumericTokenMatched(
+  numStr: string,
+  studentTokens: Set<string>,
+  studentNumbers: number[]
+): boolean {
+  if (studentTokens.has(numStr)) return true;
+  const target = Number(numStr);
+  if (!Number.isFinite(target)) return false;
+  if (target === 0) {
+    return studentNumbers.some((n) => n === 0);
+  }
+  const tolerance = Math.max(0.02, Math.abs(target) * 0.025);
+  return studentNumbers.some((n) => Math.abs(n - target) <= tolerance);
+}
+
 function escapeRegExp(str: string): string {
   return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-function isKeywordMatched(keyword: string, normalizedStudent: string, studentTokens: Set<string>): boolean {
+function isKeywordMatched(
+  keyword: string,
+  normalizedStudent: string,
+  studentTokens: Set<string>,
+  studentNumbers: number[]
+): boolean {
   const normKw = normalizeForMatch(keyword);
   if (!normKw) return false;
 
@@ -172,22 +225,23 @@ function isKeywordMatched(keyword: string, normalizedStudent: string, studentTok
   // Space-collapsed comparison for formulas like `z = r + j(xl - xc)` vs `z=r+j(xl-xc)`
   const compactStudent = normalizedStudent.replace(/\s+/g, '');
   const compactKw = normKw.replace(/\s+/g, '');
-  if (compactKw.length >= 4 && compactStudent.includes(compactKw)) {
+  if (compactKw.length >= 3 && compactStudent.includes(compactKw)) {
     return true;
   }
 
-  // Token overlap fallback for multi-word phrases
-  const kwTokens = tokenizeMeaningful(keyword);
-  if (kwTokens.length >= 2) {
+  // Token overlap with numeric awareness (ignoring pure operator punctuation like `=`)
+  const kwTokens = tokenizeMeaningful(keyword, false);
+  if (kwTokens.length >= 1) {
     let hitCount = 0;
     let numericMissed = false;
     for (const t of kwTokens) {
-      const hasToken =
-        studentTokens.has(t) ||
-        (t.length >= 3 && normalizedStudent.includes(t));
+      const isNum = /^\d+(?:\.\d+)?$/.test(t);
+      const hasToken = isNum
+        ? isNumericTokenMatched(t, studentTokens, studentNumbers)
+        : studentTokens.has(t) || (t.length >= 3 && normalizedStudent.includes(t));
       if (hasToken) {
         hitCount++;
-      } else if (/^\d+(\.\d+)?$/.test(t)) {
+      } else if (isNum) {
         numericMissed = true;
       }
     }
@@ -196,28 +250,35 @@ function isKeywordMatched(keyword: string, normalizedStudent: string, studentTok
     }
   }
 
-  // Single-word synonym / electrical / C spoken aliases
+  // Semantic synonym / electrical / C spoken aliases
   const aliasGroups: string[][] = [
     ['truyen tham tri', 'tham tri', 'pass by value', 'ban sao'],
     ['truyen tham chieu', 'tham chieu', 'con tro', 'dia chi', 'pass by reference'],
     ['tong tro', 'z', 'tro khang'],
     ['lien hop', 'i*', 'so phuc lien hop'],
     ['tri hieu dung', 'hieu dung', 'can 2'],
-    ['cong suat tac dung', 'p = u*i*cosphi', 'watt', 'w'],
-    ['cong suat phan khang', 'q = u*i*sinphi', 'var'],
-    ['cong suat bieu kien', 's = u*i', 'va'],
+    ['cong suat tac dung', 'p = u * i * cosphi', 'watt', 'w'],
+    ['cong suat phan khang', 'q = u * i * sinphi', 'var'],
+    ['cong suat bieu kien', 's = u * i', 'va'],
     ['he so cong suat', 'cosphi'],
+    ['cosphi = 1', 'he so cong suat = 1', 'dong pha'],
+    ['q = 0', 'cong suat phan khang = 0', 'khong co cong suat phan khang', 'triet tieu q'],
     ['bu tu', 'mac song song', 'tu bu'],
+    ['cong huong dien ap', 'cong huong ap', 'xl = xc', 'x = 0'],
     ['cap phat dong', 'malloc', 'calloc', 'free'],
     ['de quy', 'goi lai chinh no', 'dieu kien dung'],
     ['so nguyen to', 'uoc', 'chia het', 'can bac hai'],
+    ['nullchar', 'ky tu null', 'ket thuc chuoi', 'ascii = 0'],
+    ['struct', 'kieu cau truc', 'vung nho rieng', 'tong cac thanh phan'],
+    ['union', 'dung chung vung nho', 'thanh phan lon nhat'],
+    ['do while', 'chay it nhat 1 lan', 'toi thieu 1 lan', 'kiem tra dieu kien sau'],
   ];
 
   for (const group of aliasGroups) {
     const kwInGroup = group.some((alias) => normKw.includes(alias));
     if (kwInGroup) {
       const studentHitAlias = group.some((alias) => normalizedStudent.includes(alias));
-      if (studentHitAlias && kwTokens.length <= 3) {
+      if (studentHitAlias && kwTokens.length <= 4) {
         return true;
       }
     }
@@ -229,13 +290,14 @@ function isKeywordMatched(keyword: string, normalizedStudent: string, studentTok
 function evaluateOutlineCoverage(
   outline: string[],
   normalizedStudent: string,
-  studentTokens: Set<string>
+  studentTokens: Set<string>,
+  studentNumbers: number[]
 ): { covered: string[]; missing: string[] } {
   const covered: string[] = [];
   const missing: string[] = [];
 
   for (const step of outline) {
-    const stepTokens = tokenizeMeaningful(step);
+    const stepTokens = tokenizeMeaningful(step, false);
     if (stepTokens.length === 0) {
       covered.push(step);
       continue;
@@ -243,13 +305,17 @@ function evaluateOutlineCoverage(
 
     let matched = 0;
     for (const tok of stepTokens) {
-      if (studentTokens.has(tok) || (tok.length >= 4 && normalizedStudent.includes(tok))) {
+      const isNum = /^\d+(?:\.\d+)?$/.test(tok);
+      const hit = isNum
+        ? isNumericTokenMatched(tok, studentTokens, studentNumbers)
+        : studentTokens.has(tok) || (tok.length >= 4 && normalizedStudent.includes(tok));
+      if (hit) {
         matched++;
       }
     }
 
     const ratio = matched / stepTokens.length;
-    if (ratio >= 0.38 || (stepTokens.length >= 6 && matched >= 3)) {
+    if (ratio >= 0.35 || (stepTokens.length >= 6 && matched >= 3)) {
       covered.push(step);
     } else {
       missing.push(step);
@@ -302,12 +368,29 @@ function buildImprovedSample(outline: string[]): string {
   return `Thưa thầy/cô, trước hết ${first.charAt(0).toLowerCase()}${first.slice(1)}.${middle} Cuối cùng, ${last ? `${last.charAt(0).toLowerCase()}${last.slice(1)}` : ''}.`;
 }
 
-export function resolveOralScale(courseName?: string): { maxScore: number; scaleLabel: string } {
-  const lower = (courseName || '').toLowerCase();
-  if (lower.includes('điện')) {
+export function resolveOralScale(
+  courseName?: string,
+  questionText?: string
+): { maxScore: number; scaleLabel: string } {
+  const lowerCourse = (courseName || '').toLowerCase();
+  const lowerQuestion = (questionText || '').toLowerCase();
+  if (lowerQuestion.includes('lý thuyết') || lowerQuestion.includes('(2đ)')) {
+    return { maxScore: 2, scaleLabel: '2 điểm (câu lý thuyết)' };
+  }
+  if (lowerCourse.includes('điện')) {
     return { maxScore: 8, scaleLabel: '8 điểm (câu bài tập)' };
   }
-  if (lower.includes('lập trình') || lower.includes('ngôn ngữ c')) {
+  if (lowerCourse.includes('lập trình') || lowerCourse.includes('ngôn ngữ c')) {
+    if (
+      lowerQuestion.includes('(8đ)') ||
+      lowerQuestion.includes('câu 2') ||
+      lowerQuestion.includes('lệnh 1') ||
+      lowerQuestion.includes('lệnh 2') ||
+      lowerQuestion.includes('lệnh 3') ||
+      lowerQuestion.includes('bài tập')
+    ) {
+      return { maxScore: 8, scaleLabel: '8 điểm (câu bài tập)' };
+    }
     return { maxScore: 2, scaleLabel: '2 điểm (câu lý thuyết)' };
   }
   return { maxScore: 10, scaleLabel: '10 điểm' };
@@ -316,15 +399,16 @@ export function resolveOralScale(courseName?: string): { maxScore: number; scale
 export function evaluateOralAnswerFree(input: FreeEvaluationInput): OralEvaluationResult {
   const answer = input.studentAnswerText.trim();
   const normalizedStudent = normalizeForMatch(answer);
-  const studentTokenList = tokenizeMeaningful(answer);
+  const studentTokenList = tokenizeMeaningful(answer, false);
   const studentTokens = new Set(studentTokenList);
-  const { maxScore } = resolveOralScale(input.courseName);
+  const studentNumbers = extractNumbers(normalizedStudent);
+  const { maxScore } = resolveOralScale(input.courseName, input.question);
 
   const matchedKeywords: string[] = [];
   const missingKeywords: string[] = [];
 
   for (const kw of input.mandatoryKeywords) {
-    if (isKeywordMatched(kw, normalizedStudent, studentTokens)) {
+    if (isKeywordMatched(kw, normalizedStudent, studentTokens, studentNumbers)) {
       matchedKeywords.push(kw);
     } else {
       missingKeywords.push(kw);
@@ -334,7 +418,8 @@ export function evaluateOralAnswerFree(input: FreeEvaluationInput): OralEvaluati
   const { covered: coveredSteps, missing: missingSteps } = evaluateOutlineCoverage(
     input.modelAnswerOutline,
     normalizedStudent,
-    studentTokens
+    studentTokens,
+    studentNumbers
   );
 
   const kwRatio =
@@ -347,13 +432,13 @@ export function evaluateOralAnswerFree(input: FreeEvaluationInput): OralEvaluati
       ? coveredSteps.length / input.modelAnswerOutline.length
       : 0.7;
 
-  // Penalize very brief answers (< 6 meaningful tokens)
+  // Penalize very brief answers (< 5 meaningful tokens)
   const lengthMultiplier =
-    studentTokenList.length >= 6
+    studentTokenList.length >= 5
       ? 1
       : studentTokenList.length >= 3
-        ? 0.85
-        : 0.6;
+        ? 0.88
+        : 0.65;
 
   let rawScore = (kwRatio * 0.62 + outlineRatio * 0.38) * maxScore * lengthMultiplier;
   if (matchedKeywords.length === 0 && coveredSteps.length === 0) {
